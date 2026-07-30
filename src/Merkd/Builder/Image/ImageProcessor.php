@@ -61,6 +61,14 @@ final class ImageProcessor
             return null;
         }
 
+        // Force truecolor. Palette/indexed source images (e.g. PNG color type 3) would
+        // otherwise stay palette-mode whenever a ShrinkOnly resize is a no-op (target
+        // size >= source size) — and GD's imageavif() silently writes a 0-byte file for
+        // palette images while still reporting success (returns true either way).
+        if (!$sourceImage->isTrueColor()) {
+            $sourceImage->paletteToTrueColor();
+        }
+
         $slug = pathinfo($file_path, PATHINFO_FILENAME);
         $hash = (int) hexdec(hash_file('crc32b', $file_path));
         $mimeType = Image::typeToMimeType($type);
@@ -136,7 +144,7 @@ final class ImageProcessor
             $flat = Image::fromBlank($image->getWidth(), $image->getHeight(), ImageColor::rgb(255, 255, 255));
             $flat->place($image, 0, 0);
             $flat->save($path, $this->jpg_quality, ImageType::JPEG);
-            return true;
+            return $this->verifyOutput($path);
         }
         catch (\Throwable) {
             return false;
@@ -148,11 +156,32 @@ final class ImageProcessor
     {
         try {
             $image->save($path, $this->avif_quality, ImageType::AVIF);
-            return true;
+            return $this->verifyOutput($path);
         }
         catch (\Throwable) {
             return false;
         }
+    }
+
+
+    /**
+     * Confirms the saved file actually contains data.
+     *
+     * GD's save functions (imageavif() in particular) can return true / raise no
+     * exception while writing an empty or truncated file. Treat a 0-byte result as a
+     * failure and remove it, so it can't linger as a broken asset on disk or in srcset.
+     */
+    private function verifyOutput(string $path): bool
+    {
+        if (is_file($path) && filesize($path) > 0) {
+            return true;
+        }
+
+        if (is_file($path)) {
+            @unlink($path);
+        }
+
+        return false;
     }
 
 
