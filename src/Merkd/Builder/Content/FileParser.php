@@ -84,8 +84,12 @@ final class FileParser
         $image = $meta['image'] ?? '';
 
         // Front-matter hero image — process before body so asset exists in DB first.
+        // Return value is kept: asset_relative_url must only point at a row that
+        // actually exists in `assets` (FK), otherwise insert/update in
+        // BuildPdoDatastore fails with a FOREIGN KEY constraint violation.
+        $heroImageResult = null;
         if ($this->assetCallback !== null && $image !== '') {
-            ($this->assetCallback)($image, $slug, $lang);
+            $heroImageResult = ($this->assetCallback)($image, $slug, $lang);
         }
 
         $parsedown = new MerkdParsedown($this->config->getBaseUrl(), $this->config->image_sizes);
@@ -101,7 +105,10 @@ final class FileParser
         $record->perex = $meta['perex'] ?? '';
         $record->tags = $this->resolveTags($meta);
         $record->image = $image;
-        $record->asset_relative_url = ltrim($image, '/\\');
+        // Raw frontmatter value kept in $record->image regardless of outcome (e.g. for
+        // CLI/UI warnings). asset_relative_url is only set when the asset actually
+        // exists in the assets table — otherwise left empty (bound as NULL).
+        $record->asset_relative_url = $heroImageResult !== null ? ltrim($image, '/\\') : '';
         $record->published = $this->resolvePublished($meta, $file_path);
         $record->author = $meta['author'] ?? '';
         $record->is_hidden = (bool) ($meta['hidden'] ?? false);

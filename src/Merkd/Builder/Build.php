@@ -112,7 +112,14 @@ final class Build extends AbstractBuilder
         $contentBuilder->reset();
 
         foreach ($files as $file_path) {
-            $buildResult->merge($contentBuilder->build($file_path));
+            try {
+                $buildResult->merge($contentBuilder->build($file_path));
+            }
+            catch (\Throwable $e) {
+                // A single bad document must not abort the whole build — log and continue.
+                $this->log('-> error: ' . basename($file_path) . ' (' . $e->getMessage() . ')');
+                $buildResult->skipped++;
+            }
         }
 
         // Mark assets that have no active document reference as deleted.
