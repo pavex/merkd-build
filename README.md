@@ -82,6 +82,16 @@ Add to `composer.json`:
 }
 ```
 
+### Development — auto-rebuild on change
+
+For a comfortable edit-and-preview loop, watch `content/` and rebuild on every save:
+
+```bash
+npx nodemon --watch content -e md --exec "composer merkd -- --build"
+```
+
+Requires Node.js (nodemon runs via `npx`, no permanent install needed).
+
 ## Configuration
 
 Create `config.php` in your project root:
@@ -101,6 +111,9 @@ return [
         'jpg_quality'  => 85,
         'avif_quality' => 60,
         'image_sizes'  => [400, 800, 1600],
+
+        'max_megapixels' => 80,     // hard cap on source image dimensions (width × height), independent of memory_limit
+        'max_memory_mb'  => 0,      // hard cap on estimated decode memory in MB, independent of memory_limit; 0 = disabled
     ],
 ];
 ```
@@ -196,6 +209,16 @@ php vendor/bin/merkd-build --build --force
 - Performs a full rebuild from scratch
 
 > Requires `asset_dir` to be non-empty. If empty, the wipe step is skipped with a warning.
+
+## Error handling
+
+A single bad document or image doesn't abort the whole build — the problem is logged and that item is skipped, the rest of the build continues:
+
+- **Missing image** (frontmatter `image:` or an inline `![]()` reference pointing at a file that doesn't exist) — logged as `-> error: <path> (not found relative to ...)`. The document is still saved, just without that image.
+- **Image too large to process safely** — before decoding, the builder estimates the memory GD will need and checks it against `max_megapixels`, `max_memory_mb` (see [Configuration](#configuration)), and the script's actual `memory_limit`. An image that fails any of these is skipped with a logged reason instead of crashing with a PHP fatal error.
+- **Any other unexpected error** while processing one `.md` file is caught, logged, and that file is skipped rather than stopping the entire build.
+
+Watch for `-> error:` lines in the build output to catch anything that was skipped.
 
 ## CLI options
 
