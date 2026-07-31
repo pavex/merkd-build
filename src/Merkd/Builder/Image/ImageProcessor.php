@@ -27,11 +27,22 @@ final class ImageProcessor
     const DEFAULT_AVIF_QUALITY = 60;
     const DEFAULT_SIZES = [400, 800, 1600];
 
+    // Hard cap independent of memory_limit — GD decode time/CPU cost grows with
+    // pixel count regardless of how much RAM is available, so this also guards
+    // against pathologically large images even on a memory_limit=-1 setup.
+    const DEFAULT_MAX_MEGAPIXELS = 80.0;
+
+    // Reserve kept free after the estimated decode allocation, so the rest of the
+    // request/script has room to run (saving files, logging, etc.) without hitting
+    // "Allowed memory size exhausted".
+    const MEMORY_RESERVE_BYTES = 16 * 1024 * 1024;
+
     public string $output_dir;
     public string $public_path = '/';
     public int $jpg_quality = self::DEFAULT_JPG_QUALITY;
     public int $avif_quality = self::DEFAULT_AVIF_QUALITY;
     public array $sizes = self::DEFAULT_SIZES;
+    public float $max_megapixels = self::DEFAULT_MAX_MEGAPIXELS;
 
 
     /**
@@ -50,6 +61,14 @@ final class ImageProcessor
     public function process(string $file_path, string $sub_dir = '', ?callable $log = null): ?ImageResult
     {
         if (!is_file($file_path) || !is_readable($file_path)) {
+            return null;
+        }
+
+        $memoryError = $this->checkMemoryBudget($file_path);
+        if ($memoryError !== null) {
+            if ($log) {
+                $log('-> error: ' . basename($file_path) . ' (' . $memoryError . ')');
+            }
             return null;
         }
 
@@ -135,6 +154,81 @@ final class ImageProcessor
         $result->sizes = $generatedSizes;
 
         return $result;
+    }
+
+
+    /**
+     * Estimates GD's decode memory footprint from the image dimensions (via getimagesize(),
+     * without loading the full bitmap into memory) and compares it against the memory
+     * actually available to this script right now. Returns null when the budget looks
+     * fine, or a human-readable reason when the image should be skipped instead of
+     * risking a fatal "Allowed memory size exhausted" that would take down the whole build.
+     *
+     * Two layers, deliberately both present:
+     *   - max_megapixels: a hard cap independent of memory_limit. Decoding cost (CPU/time)
+     *     scales with pixel count regardless of how much RAM is configured, so this also
+     *     protects a memory_limit=-1 (unlimited) setup against pathological input.
+     *   - dynamic check against the actual memory_limit/memory_get_usage() of this run,
+     *     since two large images processed back-to-back in the same script can exhaust
+     *     memory even if each one individually would be under the hard cap.
+     *
+     * Note: GD always decodes to 4 bytes/pixel (32-bit RGBA) internally regardless of the
+     * source file's real bit depth/channel count, so those getimagesize() fields are
+     * deliberately not used here — they would under-estimate for e.g. 8-bit palette PNGs.
+     */
+    private function checkMemoryBudget(string $file_path): ?string
+    {
+        $info = @getimagesize($file_path);
+        if ($info === false || $info[0] <= 0 || $info[1] <= 0) {
+            return null; // Not our concern — Image::fromFile() will report the real error.
+        }
+
+        [$width, $height] = $info;
+
+        $megapixels = ($width * $height) / 1_000_000;
+        if ($megapixels > $this->max_megapixels) {
+            return sprintf(
+                '%dx%d px (%.1f Mpx) exceeds max_megapixels limit of %.1f Mpx',
+                $width, $height, $megapixels, $this->max_megapixels
+            );
+        }
+
+        $memoryLimit = self::parseMemoryLimit((string) ini_get('memory_limit'));
+        if ($memoryLimit === -1) {
+            return null; // Unlimited memory_limit.
+        }
+
+        $estimatedBytes = (int) ceil($width * $height * 4 * 1.65);
+        $available = $memoryLimit - memory_get_usage(true) - self::MEMORY_RESERVE_BYTES;
+
+        if ($estimatedBytes > $available) {
+            return sprintf(
+                '%dx%d px needs ~%.1f MB to decode, only ~%.1f MB available (memory_limit=%s)',
+                $width, $height, $estimatedBytes / 1048576, max(0, $available) / 1048576, (string) ini_get('memory_limit')
+            );
+        }
+
+        return null;
+    }
+
+
+    /** Converts a php.ini memory_limit value (e.g. "128M", "-1", "1073741824") to bytes. */
+    private static function parseMemoryLimit(string $value): int
+    {
+        $value = trim($value);
+        if ($value === '' || $value === '-1') {
+            return -1;
+        }
+
+        $unit = strtoupper(substr($value, -1));
+        $number = (int) $value;
+
+        return match ($unit) {
+            'G' => $number * 1024 * 1024 * 1024,
+            'M' => $number * 1024 * 1024,
+            'K' => $number * 1024,
+            default => $number,
+        };
     }
 
 
