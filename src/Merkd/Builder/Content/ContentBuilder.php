@@ -181,6 +181,8 @@ final class ContentBuilder extends AbstractBuilder
         $imageProcessor->jpg_quality = $this->config->jpg_quality;
         $imageProcessor->avif_quality = $this->config->avif_quality;
         $imageProcessor->sizes = $this->config->image_sizes;
+        $imageProcessor->max_megapixels = $this->config->max_megapixels;
+        $imageProcessor->max_memory_mb = $this->config->max_memory_mb;
 
         $imageResult = $imageProcessor->process(
             $filePath,

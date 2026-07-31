@@ -37,6 +37,8 @@ final class Config
     public readonly int $jpg_quality;
     public readonly int $avif_quality;
     public readonly array $image_sizes;
+    public readonly float $max_megapixels;
+    public readonly float $max_memory_mb;
 
     private readonly bool $base_url_derived;
 
@@ -54,6 +56,8 @@ final class Config
         $this->jpg_quality = (int) ($cfg['jpg_quality'] ?? ImageProcessor::DEFAULT_JPG_QUALITY);
         $this->avif_quality = (int) ($cfg['avif_quality'] ?? ImageProcessor::DEFAULT_AVIF_QUALITY);
         $this->image_sizes = $cfg['image_sizes'] ?? ImageProcessor::DEFAULT_SIZES;
+        $this->max_megapixels = (float) ($cfg['max_megapixels'] ?? ImageProcessor::DEFAULT_MAX_MEGAPIXELS);
+        $this->max_memory_mb = (float) ($cfg['max_memory_mb'] ?? ImageProcessor::DEFAULT_MAX_MEMORY_MB);
 
         if (isset($cfg['base_url'])) {
             $this->base_url = $cfg['base_url'];

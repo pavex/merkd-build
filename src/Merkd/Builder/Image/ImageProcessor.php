@@ -32,6 +32,10 @@ final class ImageProcessor
     // against pathologically large images even on a memory_limit=-1 setup.
     const DEFAULT_MAX_MEGAPIXELS = 80.0;
 
+    // Optional additional hard cap on estimated decode memory in MB, independent
+    // of both max_megapixels and the script's memory_limit. 0 = disabled (default).
+    const DEFAULT_MAX_MEMORY_MB = 0.0;
+
     // Reserve kept free after the estimated decode allocation, so the rest of the
     // request/script has room to run (saving files, logging, etc.) without hitting
     // "Allowed memory size exhausted".
@@ -43,6 +47,7 @@ final class ImageProcessor
     public int $avif_quality = self::DEFAULT_AVIF_QUALITY;
     public array $sizes = self::DEFAULT_SIZES;
     public float $max_megapixels = self::DEFAULT_MAX_MEGAPIXELS;
+    public float $max_memory_mb = self::DEFAULT_MAX_MEMORY_MB;
 
 
     /**
@@ -164,13 +169,16 @@ final class ImageProcessor
      * fine, or a human-readable reason when the image should be skipped instead of
      * risking a fatal "Allowed memory size exhausted" that would take down the whole build.
      *
-     * Two layers, deliberately both present:
+     * Three independent layers, all must pass:
      *   - max_megapixels: a hard cap independent of memory_limit. Decoding cost (CPU/time)
      *     scales with pixel count regardless of how much RAM is configured, so this also
      *     protects a memory_limit=-1 (unlimited) setup against pathological input.
-     *   - dynamic check against the actual memory_limit/memory_get_usage() of this run,
+     *   - max_memory_mb: an optional hard cap on estimated decode memory in MB, independent
+     *     of both max_megapixels and memory_limit. Disabled by default (0) — useful when
+     *     an operator wants a fixed ceiling regardless of what memory_limit happens to be.
+     *   - a dynamic check against the actual memory_limit/memory_get_usage() of this run,
      *     since two large images processed back-to-back in the same script can exhaust
-     *     memory even if each one individually would be under the hard cap.
+     *     memory even if each one individually would be under the hard caps above.
      *
      * Note: GD always decodes to 4 bytes/pixel (32-bit RGBA) internally regardless of the
      * source file's real bit depth/channel count, so those getimagesize() fields are
@@ -193,12 +201,23 @@ final class ImageProcessor
             );
         }
 
+        $estimatedBytes = (int) ceil($width * $height * 4 * 1.65);
+
+        if ($this->max_memory_mb > 0) {
+            $capBytes = (int) ($this->max_memory_mb * 1024 * 1024);
+            if ($estimatedBytes > $capBytes) {
+                return sprintf(
+                    '%dx%d px needs ~%.1f MB to decode, exceeds max_memory_mb limit of %.1f MB',
+                    $width, $height, $estimatedBytes / 1048576, $this->max_memory_mb
+                );
+            }
+        }
+
         $memoryLimit = self::parseMemoryLimit((string) ini_get('memory_limit'));
         if ($memoryLimit === -1) {
             return null; // Unlimited memory_limit.
         }
 
-        $estimatedBytes = (int) ceil($width * $height * 4 * 1.65);
         $available = $memoryLimit - memory_get_usage(true) - self::MEMORY_RESERVE_BYTES;
 
         if ($estimatedBytes > $available) {
