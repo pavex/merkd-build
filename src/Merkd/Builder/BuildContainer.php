@@ -16,12 +16,15 @@ use Merkd\Builder\Datastore\AssetDatastoreInterface;
 use Merkd\Builder\Datastore\AssetPdoDatastore;
 use Merkd\Builder\Datastore\BuildDatastoreInterface;
 use Merkd\Builder\Datastore\BuildPdoDatastore;
+use Merkd\Datastore\SqlitePDOConnection;
+use PDO;
 
 
 class BuildContainer
 {
 
     private Config $config;
+    private ?PDO $pdo = null;
     private ?BuildDatastoreInterface $buildDatastore = null;
     private ?AssetDatastoreInterface $assetDatastore = null;
     private ?ContentBuilder $contentBuilder = null;
@@ -39,15 +42,22 @@ class BuildContainer
     }
 
 
+    /** Shared by getBuildDatastore() and getAssetDatastore() — both write to the same file within one build run. */
+    private function getPdo(): PDO
+    {
+        return $this->pdo ??= new SqlitePDOConnection($this->config->db_path);
+    }
+
+
     public function getBuildDatastore(): BuildDatastoreInterface
     {
-        return $this->buildDatastore ??= new BuildPdoDatastore($this->config->db_path);
+        return $this->buildDatastore ??= new BuildPdoDatastore($this->getPdo());
     }
 
 
     public function getAssetDatastore(): AssetDatastoreInterface
     {
-        return $this->assetDatastore ??= new AssetPdoDatastore($this->config->db_path);
+        return $this->assetDatastore ??= new AssetPdoDatastore($this->getPdo());
     }
 
 
